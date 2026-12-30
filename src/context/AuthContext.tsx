@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { firebaseAuth, firebaseSignOut, signInWithGoogle } from '../lib/firebase.ts';
 import { apiRequest, setMemorySessionToken } from '../lib/api.ts';
 import type { AuthUser, UserSettingsData } from '../shared/types.ts';
@@ -7,6 +7,7 @@ import { useTheme } from './ThemeContext.tsx';
 
 interface AuthContextValue {
   user: AuthUser | null;
+  firebaseUser: FirebaseUser | null;
   settings: UserSettingsData | null;
   loading: boolean;
   refreshSession: () => Promise<void>;
@@ -28,27 +29,50 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [settings, setSettings] = useState<UserSettingsData | null>(null);
   const [loading, setLoading] = useState(true);
   const { hydrateTheme } = useTheme();
+  const reqSeqRef = useRef(0);
+  const loggingOutRef = useRef(false);
 
-  const loadSettingsAndUser = useCallback(async () => {
-    const me = await apiRequest<{ user: AuthUser }>('/auth/me');
-    setUser(me.user);
-    try {
-      const sRes = await apiRequest<{ settings: UserSettingsData }>('/settings');
-      if (sRes.settings) {
-        setSettings(sRes.settings);
-        hydrateTheme(sRes.settings);
+  const loadSettingsAndUser = useCallback(
+    async (explicitToken?: string | null) => {
+      const seq = ++reqSeqRef.current;
+      const me = await apiRequest<{ user?: AuthUser | null }>('/auth/me', {
+        bearerToken: explicitToken ?? null,
+      });
+
+      const resolvedUser = me?.user ?? null;
+      if (!resolvedUser) {
+        throw new Error('Authentication response did not include user details.');
       }
-    } catch {
-      // ignore if defaults still initializing
-    }
-  }, [hydrateTheme]);
+
+      if (seq !== reqSeqRef.current) return null;
+      setUser(resolvedUser);
+
+      try {
+        const sRes = await apiRequest<{ settings?: UserSettingsData | null }>('/settings', {
+          bearerToken: explicitToken ?? null,
+        });
+        if (seq === reqSeqRef.current && sRes?.settings) {
+          setSettings(sRes.settings);
+          hydrateTheme(sRes.settings);
+        }
+      } catch {
+        // Ignore if user settings defaults are still initializing
+      }
+
+      return resolvedUser;
+    },
+    [hydrateTheme],
+  );
 
   const refreshSession = useCallback(async () => {
     try {
-      await loadSettingsAndUser();
+      const fbUser = firebaseAuth?.currentUser ?? null;
+      const idToken = fbUser ? await fbUser.getIdToken().catch(() => null) : null;
+      await loadSettingsAndUser(idToken);
     } catch {
       setUser(null);
       setSettings(null);
@@ -59,28 +83,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const unsub = onAuthStateChanged(firebaseAuth, async (fbUser) => {
-      if (!active) return;
-      if (fbUser) {
-        try {
-          await loadSettingsAndUser();
-        } catch {
-          setUser(null);
-        } finally {
-          if (active) setLoading(false);
-        }
-      } else {
-        // Attempt restoring cookie-backed PostgreSQL session
-        try {
-          await loadSettingsAndUser();
-        } catch {
-          setUser(null);
-          setSettings(null);
-        } finally {
-          if (active) setLoading(false);
-        }
+
+    const restoreSessionFromServer = async (fbUser: FirebaseUser | null) => {
+      if (!active || loggingOutRef.current) return;
+      try {
+        const idToken = fbUser ? await fbUser.getIdToken().catch(() => null) : null;
+        if (!active) return;
+        await loadSettingsAndUser(idToken);
+      } catch {
+        if (!active) return;
+        setUser(null);
+        setSettings(null);
+      } finally {
+        if (active) setLoading(false);
       }
-    });
+    };
+
+    if (!firebaseAuth) {
+      // Fallback safely when Firebase client auth is unavailable
+      void restoreSessionFromServer(null);
+      return () => {
+        active = false;
+      };
+    }
+
+    const unsub = onAuthStateChanged(
+      firebaseAuth,
+      (fbUser) => {
+        if (!active) return;
+        setFirebaseUser(fbUser ?? null);
+        if (loggingOutRef.current) {
+          setLoading(false);
+          return;
+        }
+        void restoreSessionFromServer(fbUser ?? null);
+      },
+      () => {
+        if (!active) return;
+        setFirebaseUser(null);
+        setUser(null);
+        setSettings(null);
+        setLoading(false);
+      },
+    );
+
     return () => {
       active = false;
       unsub();
@@ -89,15 +135,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginWithEmail = useCallback(
     async (email: string, password: string) => {
-      const data = await apiRequest<{ user: AuthUser; token: string }>('/auth/login', {
+      const data = await apiRequest<{ user?: AuthUser | null; token?: string | null }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
+      if (!data?.user || !data?.token) {
+        throw new Error('Unable to sign in: invalid response from server.');
+      }
+      reqSeqRef.current++;
       setMemorySessionToken(data.token);
       setUser(data.user);
-      const sRes = await apiRequest<{ settings: UserSettingsData }>('/settings');
-      setSettings(sRes.settings);
-      hydrateTheme(sRes.settings);
+      try {
+        const sRes = await apiRequest<{ settings?: UserSettingsData | null }>('/settings', {
+          bearerToken: data.token,
+        });
+        if (sRes?.settings) {
+          setSettings(sRes.settings);
+          hydrateTheme(sRes.settings);
+        }
+      } catch {
+        // Proceed even if settings fail to load immediately
+      }
     },
     [hydrateTheme],
   );
@@ -110,41 +168,73 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       confirmPassword: string;
     }) => {
       const data = await apiRequest<{
-        user: AuthUser;
-        token: string;
+        user?: AuthUser | null;
+        token?: string | null;
         previewVerificationToken?: string;
       }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      if (!data?.user || !data?.token) {
+        throw new Error('Unable to create account: invalid response from server.');
+      }
+      reqSeqRef.current++;
       setMemorySessionToken(data.token);
       setUser(data.user);
-      const sRes = await apiRequest<{ settings: UserSettingsData }>('/settings');
-      setSettings(sRes.settings);
-      hydrateTheme(sRes.settings);
+      try {
+        const sRes = await apiRequest<{ settings?: UserSettingsData | null }>('/settings', {
+          bearerToken: data.token,
+        });
+        if (sRes?.settings) {
+          setSettings(sRes.settings);
+          hydrateTheme(sRes.settings);
+        }
+      } catch {
+        // Proceed even if settings fail to load immediately
+      }
       return { previewVerificationToken: data.previewVerificationToken };
     },
     [hydrateTheme],
   );
 
   const loginWithGoogle = useCallback(async () => {
-    await signInWithGoogle();
+    const credential = await signInWithGoogle();
+    const fbUser = credential?.user ?? null;
+    if (!fbUser) {
+      throw new Error('Google sign-in did not return a user account.');
+    }
+    setFirebaseUser(fbUser);
     setMemorySessionToken(null);
-    await loadSettingsAndUser();
+    const idToken = await fbUser.getIdToken();
+    await loadSettingsAndUser(idToken);
   }, [loadSettingsAndUser]);
 
   const enterDemoMode = useCallback(async () => {
-    const data = await apiRequest<{ user: AuthUser; token: string }>('/auth/demo', {
+    const data = await apiRequest<{ user?: AuthUser | null; token?: string | null }>('/auth/demo', {
       method: 'POST',
     });
+    if (!data?.user || !data?.token) {
+      throw new Error('Unable to enter demo workspace: invalid response from server.');
+    }
+    reqSeqRef.current++;
     setMemorySessionToken(data.token);
     setUser(data.user);
-    const sRes = await apiRequest<{ settings: UserSettingsData }>('/settings');
-    setSettings(sRes.settings);
-    hydrateTheme(sRes.settings);
+    try {
+      const sRes = await apiRequest<{ settings?: UserSettingsData | null }>('/settings', {
+        bearerToken: data.token,
+      });
+      if (sRes?.settings) {
+        setSettings(sRes.settings);
+        hydrateTheme(sRes.settings);
+      }
+    } catch {
+      // Proceed even if settings fail to load immediately
+    }
   }, [hydrateTheme]);
 
   const logout = useCallback(async () => {
+    loggingOutRef.current = true;
+    reqSeqRef.current++;
     try {
       await apiRequest('/auth/logout', { method: 'POST' });
     } catch {
@@ -154,16 +244,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await firebaseSignOut();
     } catch {
-      // ignore if not firebase signed in
+      // ignore if not signed in via Firebase
     }
+    setFirebaseUser(null);
     setUser(null);
     setSettings(null);
+    setLoading(false);
+    loggingOutRef.current = false;
   }, []);
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        firebaseUser,
         settings,
         loading,
         refreshSession,
@@ -186,3 +280,4 @@ export function useAuth() {
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
 }
+

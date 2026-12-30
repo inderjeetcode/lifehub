@@ -32,7 +32,7 @@ export function ProfilePage() {
         method: 'PATCH',
         body: JSON.stringify({ fullName }),
       });
-      if (res.profile) setUser(res.profile);
+      if (res?.profile) setUser(res.profile);
       pushToast('Profile updated.');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to update profile.', 'error');
@@ -52,7 +52,7 @@ export function ProfilePage() {
         method: 'POST',
         body: form,
       });
-      setUser({ ...user, avatarUrl: res.avatarUrl });
+      if (res?.avatarUrl) setUser({ ...user, avatarUrl: res.avatarUrl });
       pushToast('Profile photo updated.');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Upload failed.', 'error');
@@ -91,7 +91,7 @@ export function ProfilePage() {
   const handleResendVerify = async () => {
     try {
       const res = await apiRequest<{ previewVerificationToken?: string }>('/auth/resend-verification', { method: 'POST' });
-      if (res.previewVerificationToken) {
+      if (res?.previewVerificationToken) {
         setVerifyToken(res.previewVerificationToken);
       } else {
         pushToast('Verification email sent.');

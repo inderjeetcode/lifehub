@@ -362,7 +362,11 @@ router.post('/verify-email', async (req, res) => {
 
 router.post('/resend-verification', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const user = req.authUser!;
+    const user = req.authUser;
+    if (!user) {
+      res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+      return;
+    }
     if (user.emailVerifiedAt) {
       res.json({ success: true, data: { alreadyVerified: true } });
       return;
@@ -515,7 +519,11 @@ router.post('/change-password', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const [user] = await db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1);
+    if (!req.authUser) {
+      res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+      return;
+    }
+    const [user] = await db.select().from(users).where(eq(users.id, req.authUser.id)).limit(1);
     if (!user) {
       res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found.' } });
       return;
@@ -555,7 +563,14 @@ router.post('/change-password', requireAuth, async (req: AuthRequest, res) => {
 });
 
 router.get('/me', requireAuth, async (req: AuthRequest, res) => {
-  const user = req.authUser!;
+  const user = req.authUser;
+  if (!user) {
+    res.status(401).json({
+      success: false,
+      error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
+    });
+    return;
+  }
   res.json({
     success: true,
     data: {

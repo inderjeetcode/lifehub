@@ -30,11 +30,11 @@ async function resolveAuthHeader(): Promise<string | null> {
   if (memorySessionToken) {
     return `Bearer ${memorySessionToken}`;
   }
-  const fbUser = firebaseAuth.currentUser;
+  const fbUser = firebaseAuth?.currentUser ?? null;
   if (fbUser) {
     try {
       const idToken = await fbUser.getIdToken();
-      return `Bearer ${idToken}`;
+      return idToken ? `Bearer ${idToken}` : null;
     } catch {
       return null;
     }
@@ -42,37 +42,64 @@ async function resolveAuthHeader(): Promise<string | null> {
   return null;
 }
 
+export interface ApiRequestOptions extends RequestInit {
+  bearerToken?: string | null;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {},
+  options: ApiRequestOptions = {},
 ): Promise<T> {
-  const headers = new Headers(options.headers);
+  const { bearerToken, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers);
   headers.set('X-Requested-With', 'LifeHub');
 
-  const authHeader = await resolveAuthHeader();
-  if (authHeader && !headers.has('Authorization')) {
-    headers.set('Authorization', authHeader);
+  if (!headers.has('Authorization')) {
+    if (bearerToken) {
+      headers.set('Authorization', `Bearer ${bearerToken}`);
+    } else {
+      const authHeader = await resolveAuthHeader();
+      if (authHeader) {
+        headers.set('Authorization', authHeader);
+      }
+    }
   }
 
-  const isFormData = options.body instanceof FormData;
-  if (!isFormData && typeof options.body === 'string' && !headers.has('Content-Type')) {
+  const isFormData = fetchOptions.body instanceof FormData;
+  if (!isFormData && typeof fetchOptions.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
+    ...fetchOptions,
     headers,
     credentials: 'include',
   });
 
-  const payload = await res.json().catch(() => null);
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const payload = isJson ? await res.json().catch(() => null) : null;
+
   if (!res.ok || (payload && payload.success === false)) {
     const message = payload?.error?.message || `Request failed (${res.status})`;
     const code = payload?.error?.code || 'ERROR';
     throw new ApiError(message, res.status, code);
   }
 
-  return (payload?.data ?? payload) as T;
+  if (payload === null || payload === undefined) {
+    throw new ApiError(
+      'Unable to reach the Life Hub API (received an empty or non-JSON response).',
+      res.status || 502,
+      'INVALID_RESPONSE',
+    );
+  }
+
+  const unwrapped = Object.prototype.hasOwnProperty.call(payload, 'data') ? payload.data : payload;
+  if (unwrapped === null || unwrapped === undefined) {
+    throw new ApiError('Server returned an unexpected empty payload.', res.status || 502, 'INVALID_RESPONSE');
+  }
+
+  return unwrapped as T;
 }
 
 export async function apiDownloadBlob(path: string, fallbackName: string) {
@@ -92,3 +119,4 @@ export async function apiDownloadBlob(path: string, fallbackName: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+

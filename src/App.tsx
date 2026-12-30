@@ -228,7 +228,7 @@ function LifeHubShell() {
             </button>
             <div className="min-w-0">
               <div className="text-sm sm:text-base font-semibold truncate">
-                {getGreeting()}, {user.fullName.split(' ')[0]}
+                {getGreeting()}, {(user.fullName || user.email || 'User').split(' ')[0]}
               </div>
               <div className="text-[11px] lh-text-muted truncate hidden sm:block">{todayFormatted}</div>
             </div>
