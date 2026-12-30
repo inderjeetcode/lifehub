@@ -1,0 +1,30 @@
+# Netlify configuration for Life Hub (React 19 + Vite SPA)
+# Derived from package.json scripts ("build": "vite build") and Vite output directory ("dist").
+# NOTE: Do NOT add DATABASE_URL or server secrets here. The Express API (/api/v1/*)
+# must be hosted separately on a Node.js server (e.g., Cloud Run, Render, Railway, Fly.io)
+# and linked via the optional VITE_API_BASE_URL environment variable or a proxy redirect.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# SPA client-side routing fallback so refreshing nested routes never returns 404
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "SAMEORIGIN"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

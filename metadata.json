@@ -1,0 +1,6 @@
+{
+  "name": "Life Hub",
+  "description": "All-in-one personal life management platform for tasks, calendar, personal finance (INR), health & fitness, study management, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

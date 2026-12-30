@@ -1,0 +1,41 @@
+<!--
+  Merge into your Android app module's AndroidManifest.xml.
+  STRICTLY MINIMAL SCOPE: Only READ_STEPS is requested.
+  Do NOT add WRITE_STEPS or unrelated health permissions (heart rate, sleep, location, etc.).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Required for Android Health Connect SDK visibility -->
+    <queries>
+        <package android:name="com.google.android.apps.healthdata" />
+    </queries>
+
+    <!-- Single, least-privilege health permission: read step records only -->
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+
+    <!-- Required for syncing daily totals to Life Hub backend -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application>
+        <!-- Explain why Life Hub reads step counts (Android 13 and below) -->
+        <activity
+            android:name=".PermissionsRationaleActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+            </intent-filter>
+        </activity>
+
+        <!-- Android 14+ permission usage rationale alias -->
+        <activity-alias
+            android:name="ViewPermissionUsageActivity"
+            android:exported="true"
+            android:targetActivity=".PermissionsRationaleActivity"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>
