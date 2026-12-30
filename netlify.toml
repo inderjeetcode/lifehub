@@ -1,8 +1,7 @@
-# Netlify configuration for Life Hub (React 19 + Vite SPA)
-# Derived from package.json scripts ("build": "vite build") and Vite output directory ("dist").
-# NOTE: Do NOT add DATABASE_URL or server secrets here. The Express API (/api/v1/*)
-# must be hosted separately on a Node.js server (e.g., Cloud Run, Render, Railway, Fly.io)
-# and linked via the optional VITE_API_BASE_URL environment variable or a proxy redirect.
+# Netlify configuration for Life Hub (React 19 + Vite SPA + Serverless Express API Function)
+# Derived from package.json ("build": "vite build") and Vite output directory ("dist").
+# Configure DATABASE_URL (and optional AUTH_SECRET / CORS_ALLOWED_ORIGINS) in Netlify Site Settings -> Environment Variables.
+# Never commit credentials or secrets into this file.
 
 [build]
   command = "npm run build"
@@ -10,6 +9,19 @@
 
 [build.environment]
   NODE_VERSION = "20"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+  external_node_modules = ["pg", "pg-native", "firebase-admin"]
+  included_files = ["firebase-applet-config.json"]
+
+# Proxy /api/* requests to the Netlify Function Express backend BEFORE the SPA fallback
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true
 
 # SPA client-side routing fallback so refreshing nested routes never returns 404
 [[redirects]]

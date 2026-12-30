@@ -3,7 +3,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 
-const UPLOAD_ROOT = path.resolve(process.cwd(), process.env['STORAGE_DIR'] || 'uploads');
+const isServerless = Boolean(process.env['NETLIFY'] || process.env['AWS_LAMBDA_FUNCTION_NAME']);
+const UPLOAD_ROOT = process.env['STORAGE_DIR']
+  ? path.resolve(process.env['STORAGE_DIR'])
+  : isServerless
+    ? '/tmp/lifehub-uploads'
+    : path.resolve(process.cwd(), 'uploads');
 
 export function ensureUploadRoot(): string {
   if (!fs.existsSync(UPLOAD_ROOT)) {

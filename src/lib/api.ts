@@ -76,21 +76,55 @@ export async function apiRequest<T>(
     credentials: 'include',
   });
 
-  const contentType = res.headers.get('content-type') || '';
-  const isJson = contentType.includes('application/json');
-  const payload = isJson ? await res.json().catch(() => null) : null;
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawText = await res.text().catch(() => '');
+  const trimmed = rawText.trim();
+  const looksLikeHtml =
+    contentType.includes('text/html') ||
+    trimmed.toLowerCase().startsWith('<!doctype') ||
+    trimmed.toLowerCase().startsWith('<html');
+
+  let payload: Record<string, unknown> | null = null;
+  if (trimmed && !looksLikeHtml) {
+    try {
+      payload = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      payload = null;
+    }
+  }
+
+  const errorObj = payload?.error as { message?: string; code?: string } | undefined;
 
   if (!res.ok || (payload && payload.success === false)) {
-    const message = payload?.error?.message || `Request failed (${res.status})`;
-    const code = payload?.error?.code || 'ERROR';
+    const fallbackMessage = looksLikeHtml
+      ? `API endpoint returned HTML instead of JSON (HTTP ${res.status}). Verify your backend deployment or VITE_API_BASE_URL.`
+      : `Request failed (HTTP ${res.status})`;
+    const message = errorObj?.message || fallbackMessage;
+    const code = errorObj?.code || (looksLikeHtml ? 'HTML_RESPONSE' : 'ERROR');
     throw new ApiError(message, res.status, code);
   }
 
-  if (payload === null || payload === undefined) {
+  if (looksLikeHtml) {
     throw new ApiError(
-      'Unable to reach the Life Hub API (received an empty or non-JSON response).',
+      'Unable to reach the Life Hub API: received an HTML page instead of JSON. Ensure Netlify Functions are deployed or set VITE_API_BASE_URL.',
       res.status || 502,
-      'INVALID_RESPONSE',
+      'HTML_RESPONSE',
+    );
+  }
+
+  if (!trimmed) {
+    throw new ApiError(
+      'Unable to reach the Life Hub API: received an empty response.',
+      res.status || 502,
+      'EMPTY_RESPONSE',
+    );
+  }
+
+  if (payload === null) {
+    throw new ApiError(
+      'Unable to reach the Life Hub API: received invalid JSON.',
+      res.status || 502,
+      'INVALID_JSON',
     );
   }
 
