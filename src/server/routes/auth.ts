@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from '../../db/index.ts';
+import { db, isDatabaseError, isDatabaseUnconfiguredError } from '../../db/index.ts';
 import {
   passwordResetTokens,
   userSessions,
@@ -21,6 +21,33 @@ import { ensureUserDefaults, seedDemoDataForUser } from '../../lib/bootstrap-use
 import { requireAuth, type AuthRequest } from '../../middleware/auth.ts';
 
 const router = Router();
+
+function sendAuthRouteError(
+  res: import('express').Response,
+  error: unknown,
+  label: string,
+  fallbackMessage: string,
+) {
+  if (isDatabaseError(error)) {
+    const isUnconfigured = isDatabaseUnconfiguredError(error);
+    console.error(`${label} (DB):`, (error as { code?: string })?.code ?? (error as Error)?.message);
+    res.status(503).json({
+      success: false,
+      error: {
+        code: isUnconfigured ? 'DATABASE_NOT_CONFIGURED' : 'DATABASE_UNAVAILABLE',
+        message: isUnconfigured
+          ? 'Database is not configured. Set a valid Neon PostgreSQL DATABASE_URL in server environment variables.'
+          : 'Database connection timed out. Please verify your database settings and try again.',
+      },
+    });
+    return;
+  }
+  console.error(`${label}:`, error);
+  res.status(500).json({
+    success: false,
+    error: { code: 'SERVER_ERROR', message: fallbackMessage },
+  });
+}
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(120),
@@ -163,11 +190,7 @@ router.post('/register', async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Register error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Unable to create account right now.' },
-    });
+    sendAuthRouteError(res, error, 'Register error', 'Unable to create account right now.');
   }
 });
 
@@ -217,11 +240,7 @@ router.post('/login', async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Login error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Unable to sign in right now.' },
-    });
+    sendAuthRouteError(res, error, 'Login error', 'Unable to sign in right now.');
   }
 });
 
@@ -276,11 +295,7 @@ router.post('/demo', async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Demo sign-in error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Unable to start demo session.' },
-    });
+    sendAuthRouteError(res, error, 'Demo sign-in error', 'Unable to start demo session.');
   }
 });
 
@@ -298,11 +313,7 @@ router.post('/logout', requireAuth, async (req: AuthRequest, res) => {
     });
     res.json({ success: true, data: { loggedOut: true } });
   } catch (error) {
-    console.error('Logout error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Unable to sign out.' },
-    });
+    sendAuthRouteError(res, error, 'Logout error', 'Unable to sign out.');
   }
 });
 
@@ -352,11 +363,7 @@ router.post('/verify-email', async (req, res) => {
 
     res.json({ success: true, data: { verified: true } });
   } catch (error) {
-    console.error('Verify email error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Unable to verify email.' },
-    });
+    sendAuthRouteError(res, error, 'Verify email error', 'Unable to verify email.');
   }
 });
 
@@ -439,11 +446,7 @@ router.post('/forgot-password', async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Forgot password error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Unable to process password reset request.' },
-    });
+    sendAuthRouteError(res, error, 'Forgot password error', 'Unable to process password reset request.');
   }
 });
 
@@ -494,11 +497,7 @@ router.post('/reset-password', async (req, res) => {
 
     res.json({ success: true, data: { reset: true } });
   } catch (error) {
-    console.error('Reset password error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Unable to reset password.' },
-    });
+    sendAuthRouteError(res, error, 'Reset password error', 'Unable to reset password.');
   }
 });
 
@@ -554,11 +553,7 @@ router.post('/change-password', requireAuth, async (req: AuthRequest, res) => {
 
     res.json({ success: true, data: { updated: true } });
   } catch (error) {
-    console.error('Change password error:', error);
-    res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Unable to update password.' },
-    });
+    sendAuthRouteError(res, error, 'Change password error', 'Unable to update password.');
   }
 });
 

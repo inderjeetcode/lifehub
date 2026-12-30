@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { and, eq, gt } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { db } from '../db/index.ts';
+import { db, isDatabaseError, isDatabaseUnconfiguredError } from '../db/index.ts';
 import { users, userSessions } from '../db/schema.ts';
 import { hashToken, SESSION_COOKIE_NAME } from '../lib/security.ts';
 import { ensureUserDefaults } from '../lib/bootstrap-user.ts';
@@ -120,12 +120,15 @@ export const requireAuth = async (
           return;
         }
       } catch (dbErr) {
+        const isUnconfigured = isDatabaseUnconfiguredError(dbErr);
         console.error('Database error during authenticated user lookup:', (dbErr as { code?: string })?.code ?? (dbErr as Error)?.message);
         res.status(503).json({
           success: false,
           error: {
-            code: 'DATABASE_UNAVAILABLE',
-            message: 'Database connection timed out. Please verify your database settings and try again.',
+            code: isUnconfigured ? 'DATABASE_NOT_CONFIGURED' : 'DATABASE_UNAVAILABLE',
+            message: isUnconfigured
+              ? 'Database is not configured. Set a valid Neon PostgreSQL DATABASE_URL in server environment variables.'
+              : 'Database connection timed out. Please verify your database settings and try again.',
           },
         });
         return;
@@ -177,6 +180,20 @@ export const requireAuth = async (
     };
     next();
   } catch (error) {
+    if (isDatabaseError(error)) {
+      const isUnconfigured = isDatabaseUnconfiguredError(error);
+      console.error('Database error in auth middleware:', (error as { code?: string })?.code ?? (error as Error)?.message);
+      res.status(503).json({
+        success: false,
+        error: {
+          code: isUnconfigured ? 'DATABASE_NOT_CONFIGURED' : 'DATABASE_UNAVAILABLE',
+          message: isUnconfigured
+            ? 'Database is not configured. Set a valid Neon PostgreSQL DATABASE_URL in server environment variables.'
+            : 'Database connection timed out. Please verify your database settings and try again.',
+        },
+      });
+      return;
+    }
     console.error('Auth middleware error:', error);
     res.status(500).json({
       success: false,

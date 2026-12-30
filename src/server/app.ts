@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import authRoutes from './routes/auth.ts';
@@ -6,7 +5,7 @@ import dashboardRoutes from './routes/dashboard.ts';
 import productivityRoutes from './routes/productivity.ts';
 import financeRoutes from './routes/finance.ts';
 import healthStudyRoutes from './routes/health-study.ts';
-import { checkDatabaseHealth } from '../db/index.ts';
+import { checkDatabaseHealth, isDatabaseError, isDatabaseUnconfiguredError } from '../db/index.ts';
 import { verifySameOriginForCookieMutation } from '../lib/security.ts';
 
 function getAllowedOrigins(): Set<string> {
@@ -141,9 +140,22 @@ export function createApiApp() {
 
   // Multer & uncaught API error handler (always JSON, never leaks secrets)
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('Unhandled server error:', err?.message || err);
+    console.error('Unhandled server error:', (err?.message || String(err)).replace(/postgres(?:ql)?:\/\/\S+/gi, '[REDACTED_URL]'));
     if (res.headersSent) return;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    if (isDatabaseError(err)) {
+      const isUnconfigured = isDatabaseUnconfiguredError(err);
+      res.status(503).json({
+        success: false,
+        error: {
+          code: isUnconfigured ? 'DATABASE_NOT_CONFIGURED' : 'DATABASE_UNAVAILABLE',
+          message: isUnconfigured
+            ? 'Database is not configured. Set a valid Neon PostgreSQL DATABASE_URL in server environment variables.'
+            : 'Database connection timed out. Please verify your database settings and try again.',
+        },
+      });
+      return;
+    }
     if (err.message?.includes('Unsupported file type') || err.message?.includes('File too large')) {
       res.status(422).json({ success: false, error: { code: 'UPLOAD_ERROR', message: err.message } });
       return;

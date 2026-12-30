@@ -9,6 +9,17 @@ declare global {
   var _postgresProvider: DatabaseProvider | undefined;
 }
 
+const isServerless = Boolean(process.env['NETLIFY'] || process.env['AWS_LAMBDA_FUNCTION_NAME']);
+
+export class DatabaseUnavailableError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'DatabaseUnavailableError';
+    this.code = code;
+  }
+}
+
 function normalizeConnectionString(raw: string): {
   valid: boolean;
   connectionString: string;
@@ -40,6 +51,10 @@ function normalizeConnectionString(raw: string): {
       // node-postgres (pg) hangs or fails on Neon's default channel_binding=require param
       parsed.searchParams.delete('channel_binding');
     }
+    if (sslmode && sslmode !== 'disable') {
+      // Remove sslmode from URI so explicit pool ssl option takes full control without pg-connection-string warnings
+      parsed.searchParams.delete('sslmode');
+    }
     return {
       valid: isPgProto && Boolean(parsed.hostname),
       connectionString: parsed.toString(),
@@ -62,7 +77,8 @@ function normalizeConnectionString(raw: string): {
   }
 }
 
-function shouldUseSsl(connectionString: string): boolean {
+function shouldUseSsl(connectionString: string, sslmode: string | null): boolean {
+  if (sslmode === 'disable') return false;
   const lower = connectionString.toLowerCase();
   if (lower.includes('sslmode=disable')) return false;
   if (lower.includes('localhost') || lower.includes('127.0.0.1')) return false;
@@ -85,34 +101,114 @@ function resolveProvider(): DatabaseProvider {
   return 'unconfigured';
 }
 
+export function isDatabaseConfigured(): boolean {
+  return getDatabaseProvider() !== 'unconfigured';
+}
+
+export function isDatabaseUnconfiguredError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if (err instanceof DatabaseUnavailableError && err.code === 'DATABASE_NOT_CONFIGURED') return true;
+  const e = err as { code?: string; message?: string; cause?: unknown };
+  if (e.code === 'DATABASE_NOT_CONFIGURED') return true;
+  if (e.message?.includes('DATABASE_NOT_CONFIGURED') || e.message?.includes('DATABASE_URL is not configured')) {
+    return true;
+  }
+  if (e.cause && e.cause !== err) {
+    return isDatabaseUnconfiguredError(e.cause);
+  }
+  return false;
+}
+
+export function isDatabaseError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if (err instanceof DatabaseUnavailableError) return true;
+  const e = err as { name?: string; code?: string; message?: string; cause?: { code?: string; message?: string } };
+  const code = e.code || e.cause?.code || '';
+  const msg = (e.message || e.cause?.message || '').toLowerCase();
+  if (
+    [
+      'DATABASE_NOT_CONFIGURED',
+      'DATABASE_UNAVAILABLE',
+      'ETIMEDOUT',
+      'ECONNREFUSED',
+      'ECONNRESET',
+      'ENOTFOUND',
+      'EHOSTUNREACH',
+      '57P01',
+      '57P03',
+      '08001',
+      '08006',
+      '08003',
+      '28P01',
+      '3D000',
+    ].includes(code)
+  ) {
+    return true;
+  }
+  if (
+    e.name === 'DrizzleQueryError' ||
+    msg.includes('connection terminated') ||
+    msg.includes('connection timeout') ||
+    msg.includes('query read timeout') ||
+    msg.includes('connect econnrefused') ||
+    msg.includes('database_not_configured') ||
+    msg.includes('ssl') && msg.includes('handshake')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
     const provider = resolveProvider();
     global._postgresProvider = provider;
 
+    // On Netlify serverless functions, keep timeouts well under the 10s default Lambda limit
+    // so DB issues return clean JSON 503 instead of HTTP 502 Bad Gateway.
+    const poolBaseConfig = {
+      max: isServerless ? 3 : 10,
+      idleTimeoutMillis: isServerless ? 10000 : 30000,
+      connectionTimeoutMillis: isServerless ? 5000 : 12000,
+      query_timeout: isServerless ? 8000 : 20000,
+      keepAlive: !isServerless,
+      allowExitOnIdle: isServerless,
+    };
+
     if (provider === 'neon') {
       const info = normalizeConnectionString(process.env['DATABASE_URL']!);
-      const useSsl = shouldUseSsl(info.connectionString);
+      const useSsl = shouldUseSsl(info.connectionString, info.sslmode);
       global._postgresPool = new Pool({
         connectionString: info.connectionString,
         ssl: useSsl ? { rejectUnauthorized: true } : false,
-        max: 10,
-        idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 15000,
-        keepAlive: true,
+        ...poolBaseConfig,
       });
-    } else {
+    } else if (provider === 'cloud_sql_fallback') {
       global._postgresPool = new Pool({
         host: process.env['SQL_HOST'],
         user: process.env['SQL_USER'],
         password: process.env['SQL_PASSWORD'],
         database: process.env['SQL_DB_NAME'],
         ssl: false,
-        max: 10,
-        idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 15000,
-        keepAlive: true,
+        ...poolBaseConfig,
       });
+    } else {
+      // Fail immediately on query instead of attempting a doomed localhost:5432 connection
+      const unconfiguredPool = new Pool({
+        max: 0,
+        connectionTimeoutMillis: 1000,
+        allowExitOnIdle: true,
+      });
+      const failFast = () =>
+        Promise.reject(
+          new DatabaseUnavailableError(
+            'DATABASE_NOT_CONFIGURED',
+            'DATABASE_URL is not configured or invalid. Set a valid Neon PostgreSQL URL in environment variables.',
+          ),
+        );
+      unconfiguredPool.query = failFast as typeof unconfiguredPool.query;
+      unconfiguredPool.connect = failFast as typeof unconfiguredPool.connect;
+      global._postgresPool = unconfiguredPool;
     }
 
     global._postgresPool.on('error', (err) => {
@@ -161,6 +257,19 @@ export async function checkDatabaseHealth(): Promise<{
       latencyMs: 0,
       tableCount: null,
       errorCode: 'DATABASE_NOT_CONFIGURED',
+      diagnostics: urlInfo
+        ? {
+            isValidUrl: urlInfo.valid,
+            isPlaceholder: urlInfo.isPlaceholder,
+            protocol: urlInfo.protocol,
+            isNeonHost: urlInfo.isNeonHost,
+            hadChannelBinding: urlInfo.hadChannelBinding,
+            sslmode: urlInfo.sslmode,
+            causeMessage: urlInfo.isPlaceholder
+              ? 'DATABASE_URL is still a placeholder value.'
+              : 'DATABASE_URL is not a valid postgres:// or postgresql:// URL.',
+          }
+        : undefined,
     };
   }
 

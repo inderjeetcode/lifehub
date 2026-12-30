@@ -98,9 +98,11 @@ export async function apiRequest<T>(
   if (!res.ok || (payload && payload.success === false)) {
     const fallbackMessage = looksLikeHtml
       ? `API endpoint returned HTML instead of JSON (HTTP ${res.status}). Verify your backend deployment or VITE_API_BASE_URL.`
-      : `Request failed (HTTP ${res.status})`;
+      : res.status === 502 || res.status === 504
+        ? `Life Hub API gateway error (HTTP ${res.status}). Check Netlify Function logs and DATABASE_URL configuration.`
+        : `Request failed (HTTP ${res.status})`;
     const message = errorObj?.message || fallbackMessage;
-    const code = errorObj?.code || (looksLikeHtml ? 'HTML_RESPONSE' : 'ERROR');
+    const code = errorObj?.code || (looksLikeHtml ? 'HTML_RESPONSE' : res.status === 502 || res.status === 504 ? 'BAD_GATEWAY' : 'ERROR');
     throw new ApiError(message, res.status, code);
   }
 
