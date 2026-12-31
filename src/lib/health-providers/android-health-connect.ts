@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   ALLOWED_READ_STEP_PERMISSIONS,
   type FetchStepsResult,
@@ -6,6 +7,16 @@ import {
   type ProviderAvailability,
   type StepHealthProvider,
 } from './types.ts';
+
+interface LifeHubHealthPlugin {
+  checkAvailability(): Promise<ProviderAvailability>;
+  getPermissionStatus(): Promise<PermissionResult>;
+  requestStepPermission(): Promise<PermissionResult>;
+  readDailySteps(options: { startDate: string; endDate: string }): Promise<FetchStepsResult>;
+  openSettings(): Promise<void>;
+}
+
+const nativeHealth = registerPlugin<LifeHubHealthPlugin>('LifeHubHealth');
 
 function parseBridgeResponse<T>(raw: string | T): T {
   if (typeof raw === 'string') {
@@ -16,6 +27,17 @@ function parseBridgeResponse<T>(raw: string | T): T {
 
 function getAndroidBridge(): NativeAndroidHealthBridge | null {
   if (typeof window === 'undefined') return null;
+  if (Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('LifeHubHealth')) {
+    return {
+      checkAvailability: async () => JSON.stringify(await nativeHealth.checkAvailability()),
+      getPermissionStatus: async () => JSON.stringify(await nativeHealth.getPermissionStatus()),
+      requestReadStepsPermission: async () => JSON.stringify(await nativeHealth.requestStepPermission()),
+      readDailySteps: async (startDate, endDate) =>
+        JSON.stringify(await nativeHealth.readDailySteps({ startDate, endDate })),
+      openHealthConnectSettings: () => { void nativeHealth.openSettings().catch(() => {}); },
+      disconnect: () => JSON.stringify({ ok: true }),
+    };
+  }
   const bridge = window.LifeHubHealthBridge;
   if (!bridge || typeof bridge.readDailySteps !== 'function') {
     return null;
