@@ -1,6 +1,6 @@
 # Android build pipeline
 
-This branch adds a first-pass Capacitor configuration and GitHub Actions debug-APK build.
+This setup uses a JSON Capacitor configuration (to avoid TypeScript config-loader compatibility issues) and a GitHub Actions debug-APK build. The workflow uses Node 24 to match the engine requirements of the locked Firebase packages.
 
 ## What happens
 - A push to `main` (or manual workflow dispatch) builds the Vite frontend.
