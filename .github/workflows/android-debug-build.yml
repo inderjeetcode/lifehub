@@ -39,6 +39,13 @@ jobs:
       - name: Check TypeScript
         run: npm run lint
 
+      - name: Test Health Connect adapter
+        run: node --test tests/health-connect.test.mjs
+
+      - name: Check production API availability
+        run: |
+          curl --fail --silent --show-error --max-time 45 https://lifehai.netlify.app/api/v1/health | node -e 'let s=""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => { const r = JSON.parse(s); if (!r.success || r.data?.status !== "ok") process.exit(1); console.log("API health: ok"); });'
+
       - name: Build web app
         env:
           VITE_API_BASE_URL: https://lifehai.netlify.app
