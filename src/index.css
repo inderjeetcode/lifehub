@@ -563,6 +563,24 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Keep the existing header and mobile dock clear of device cutouts. */
+.lh-header {
+  padding-top: env(safe-area-inset-top, 0px);
+  height: calc(4rem + env(safe-area-inset-top, 0px));
+}
+
+.lh-dock {
+  bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  left: max(0.75rem, env(safe-area-inset-left, 0px));
+  right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+@media (max-width: 1023px) {
+  main {
+    padding-bottom: calc(8rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

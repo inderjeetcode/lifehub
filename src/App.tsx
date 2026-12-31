@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import {
   Activity,
   BarChart3,
@@ -77,6 +79,34 @@ function LifeHubShell() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  useEffect(() => {
+    const initial = { lifeHubRoute: 'dashboard', taskId: null, depth: 0 };
+    window.history.replaceState(initial, '');
+    const restoreRoute = (event: PopStateEvent) => {
+      const state = event.state;
+      setRoute(state?.lifeHubRoute ?? 'dashboard');
+      setActiveTaskId(state?.taskId ?? null);
+      setQuickAdd(null);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('popstate', restoreRoute);
+    return () => window.removeEventListener('popstate', restoreRoute);
+  }, []);
+
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== 'android') return;
+    const listener = CapacitorApp.addListener('backButton', () => {
+      if (quickAdd) {
+        setQuickAdd(null);
+      } else if (window.history.state?.depth > 0) {
+        window.history.back();
+      } else {
+        void CapacitorApp.exitApp();
+      }
+    });
+    return () => { void listener.then((handle) => handle.remove()); };
+  }, [quickAdd]);
+
   const loadUnread = useCallback(async () => {
     if (!user) return;
     try {
@@ -125,12 +155,14 @@ function LifeHubShell() {
   });
 
   const navigate = (next: NavRoute) => {
+    if (next !== route) window.history.pushState({ lifeHubRoute: next, taskId: null, depth: (window.history.state?.depth ?? 0) + 1 }, '');
     setRoute(next);
     if (next !== 'task-detail') setActiveTaskId(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openTask = (taskId: string) => {
+    window.history.pushState({ lifeHubRoute: 'task-detail', taskId, depth: (window.history.state?.depth ?? 0) + 1 }, '');
     setActiveTaskId(taskId);
     setRoute('task-detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -332,7 +364,7 @@ function LifeHubShell() {
       {/* Mobile Bottom Navigation — EXACTLY 5 buttons in floating iPhone Liquid Glass dock */}
       <nav
         aria-label="Primary mobile navigation"
-        className="lg:hidden fixed bottom-3 left-3 right-3 z-30 lh-dock rounded-[26px] px-1.5 py-1.5 pb-safe"
+        className="lg:hidden fixed left-3 right-3 z-30 lh-dock rounded-[26px] px-1.5 py-1.5"
       >
         <div className="grid grid-cols-5 h-[56px] items-center gap-1">
           {MOBILE_NAV.map((item) => {
