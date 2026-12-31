@@ -230,9 +230,14 @@ router.delete('/accounts/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid account ID.' } });
       return;
     }
-    await db
+    const [deleted] = await db
       .delete(financeAccounts)
-      .where(and(eq(financeAccounts.id, id), eq(financeAccounts.userId, req.authUser!.id)));
+      .where(and(eq(financeAccounts.id, id), eq(financeAccounts.userId, req.authUser!.id)))
+      .returning({ id: financeAccounts.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Account not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete account error:', error);
@@ -676,7 +681,14 @@ router.delete('/budgets/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
       return;
     }
-    await db.delete(budgets).where(and(eq(budgets.id, id), eq(budgets.userId, req.authUser!.id)));
+    const [deleted] = await db
+      .delete(budgets)
+      .where(and(eq(budgets.id, id), eq(budgets.userId, req.authUser!.id)))
+      .returning({ id: budgets.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Budget not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete budget error:', error);
@@ -798,7 +810,14 @@ router.delete('/savings/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
       return;
     }
-    await db.delete(savingsGoals).where(and(eq(savingsGoals.id, id), eq(savingsGoals.userId, req.authUser!.id)));
+    const [deleted] = await db
+      .delete(savingsGoals)
+      .where(and(eq(savingsGoals.id, id), eq(savingsGoals.userId, req.authUser!.id)))
+      .returning({ id: savingsGoals.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Savings goal not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete savings error:', error);

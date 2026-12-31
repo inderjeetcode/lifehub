@@ -640,9 +640,14 @@ router.delete('/goals/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid goal ID.' } });
       return;
     }
-    await db
+    const [deleted] = await db
       .delete(personalGoals)
-      .where(and(eq(personalGoals.id, id), eq(personalGoals.userId, req.authUser!.id)));
+      .where(and(eq(personalGoals.id, id), eq(personalGoals.userId, req.authUser!.id)))
+      .returning({ id: personalGoals.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Goal not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete goal error:', error);

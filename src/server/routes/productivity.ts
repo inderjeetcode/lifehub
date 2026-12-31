@@ -406,6 +406,10 @@ router.patch('/tasks/:taskId/subtasks/:subId', async (req: AuthRequest, res) => 
       .set({ isCompleted: Boolean(req.body?.isCompleted) })
       .where(and(eq(taskSubtasks.id, subId), eq(taskSubtasks.taskId, taskId), eq(taskSubtasks.userId, req.authUser!.id)))
       .returning();
+    if (!updated) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Subtask not found.' } });
+      return;
+    }
     res.json({ success: true, data: { subtask: updated } });
   } catch (error) {
     console.error('Toggle subtask error:', error);
@@ -420,9 +424,14 @@ router.delete('/tasks/:taskId/subtasks/:subId', async (req: AuthRequest, res) =>
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
       return;
     }
-    await db
+    const [deleted] = await db
       .delete(taskSubtasks)
-      .where(and(eq(taskSubtasks.id, subId), eq(taskSubtasks.taskId, taskId), eq(taskSubtasks.userId, req.authUser!.id)));
+      .where(and(eq(taskSubtasks.id, subId), eq(taskSubtasks.taskId, taskId), eq(taskSubtasks.userId, req.authUser!.id)))
+      .returning({ id: taskSubtasks.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Subtask not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete subtask error:', error);
@@ -437,10 +446,15 @@ router.delete('/tasks/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid task ID.' } });
       return;
     }
-    await db
+    const [deleted] = await db
       .update(tasks)
       .set({ deletedAt: new Date() })
-      .where(and(eq(tasks.id, id), eq(tasks.userId, req.authUser!.id)));
+      .where(and(eq(tasks.id, id), eq(tasks.userId, req.authUser!.id), isNull(tasks.deletedAt)))
+      .returning({ id: tasks.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Task not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete task error:', error);
@@ -542,6 +556,10 @@ router.patch('/calendar/events/:id', async (req: AuthRequest, res) => {
       .set(updateData)
       .where(and(eq(calendarEvents.id, id), eq(calendarEvents.userId, req.authUser!.id)))
       .returning();
+    if (!updated) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Event not found.' } });
+      return;
+    }
     res.json({ success: true, data: { event: updated } });
   } catch (error) {
     console.error('Update event error:', error);
@@ -556,9 +574,14 @@ router.delete('/calendar/events/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid event ID.' } });
       return;
     }
-    await db
+    const [deleted] = await db
       .delete(calendarEvents)
-      .where(and(eq(calendarEvents.id, id), eq(calendarEvents.userId, req.authUser!.id)));
+      .where(and(eq(calendarEvents.id, id), eq(calendarEvents.userId, req.authUser!.id)))
+      .returning({ id: calendarEvents.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Event not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete event error:', error);
@@ -612,7 +635,14 @@ router.delete('/calendar/birthdays/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
       return;
     }
-    await db.delete(birthdays).where(and(eq(birthdays.id, id), eq(birthdays.userId, req.authUser!.id)));
+    const [deleted] = await db
+      .delete(birthdays)
+      .where(and(eq(birthdays.id, id), eq(birthdays.userId, req.authUser!.id)))
+      .returning({ id: birthdays.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Birthday not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete birthday error:', error);
@@ -667,6 +697,59 @@ router.post('/calendar/reminders', async (req: AuthRequest, res) => {
   }
 });
 
+router.patch('/calendar/reminders/:id', async (req: AuthRequest, res) => {
+  try {
+    const id = req.params.id;
+    if (!isValidUuid(id)) {
+      res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
+      return;
+    }
+    const parsed = z
+      .object({
+        title: z.string().trim().min(1).max(160).optional(),
+        description: z.string().max(600).optional(),
+        scheduledAt: z.string().min(1).optional(),
+        relatedType: z.string().max(60).optional(),
+        status: z.enum(['pending', 'completed', 'dismissed']).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid reminder update.' } });
+      return;
+    }
+    const updateData: Partial<typeof reminders.$inferInsert> = {};
+    if (parsed.data.title !== undefined) updateData.title = parsed.data.title;
+    if (parsed.data.description !== undefined) updateData.description = parsed.data.description;
+    if (parsed.data.relatedType !== undefined) updateData.relatedType = parsed.data.relatedType;
+    if (parsed.data.status !== undefined) updateData.status = parsed.data.status;
+    if (parsed.data.scheduledAt !== undefined) {
+      const dt = new Date(parsed.data.scheduledAt);
+      if (Number.isNaN(dt.getTime())) {
+        res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid reminder time.' } });
+        return;
+      }
+      updateData.scheduledAt = dt;
+    }
+    if (Object.keys(updateData).length === 0) {
+      res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No fields provided to update.' } });
+      return;
+    }
+    const [updated] = await db
+      .update(reminders)
+      .set(updateData)
+      .where(and(eq(reminders.id, id), eq(reminders.userId, req.authUser!.id)))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Reminder not found.' } });
+      return;
+    }
+    res.json({ success: true, data: { reminder: updated } });
+  } catch (error) {
+    console.error('Update reminder error:', error);
+    res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Unable to update reminder.' } });
+  }
+});
+
 router.delete('/calendar/reminders/:id', async (req: AuthRequest, res) => {
   try {
     const id = req.params.id;
@@ -674,7 +757,14 @@ router.delete('/calendar/reminders/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
       return;
     }
-    await db.delete(reminders).where(and(eq(reminders.id, id), eq(reminders.userId, req.authUser!.id)));
+    const [deleted] = await db
+      .delete(reminders)
+      .where(and(eq(reminders.id, id), eq(reminders.userId, req.authUser!.id)))
+      .returning({ id: reminders.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Reminder not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete reminder error:', error);
@@ -721,10 +811,15 @@ router.patch('/notifications/:id/read', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
       return;
     }
-    await db
+    const [updated] = await db
       .update(notifications)
       .set({ isRead: true })
-      .where(and(eq(notifications.id, id), eq(notifications.userId, req.authUser!.id)));
+      .where(and(eq(notifications.id, id), eq(notifications.userId, req.authUser!.id)))
+      .returning({ id: notifications.id });
+    if (!updated) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Notification not found.' } });
+      return;
+    }
     res.json({ success: true, data: { read: true } });
   } catch (error) {
     console.error('Mark read error:', error);
@@ -749,9 +844,14 @@ router.delete('/notifications/:id', async (req: AuthRequest, res) => {
       res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
       return;
     }
-    await db
+    const [deleted] = await db
       .delete(notifications)
-      .where(and(eq(notifications.id, id), eq(notifications.userId, req.authUser!.id)));
+      .where(and(eq(notifications.id, id), eq(notifications.userId, req.authUser!.id)))
+      .returning({ id: notifications.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Notification not found.' } });
+      return;
+    }
     res.json({ success: true, data: { deleted: true } });
   } catch (error) {
     console.error('Delete notification error:', error);

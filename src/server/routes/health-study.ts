@@ -906,13 +906,25 @@ router.post('/health/nutrition', async (req: AuthRequest, res) => {
 });
 
 router.delete('/health/nutrition/:id', async (req: AuthRequest, res) => {
-  const id = req.params.id;
-  if (!isValidUuid(id)) {
-    res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
-    return;
+  try {
+    const id = req.params.id;
+    if (!isValidUuid(id)) {
+      res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
+      return;
+    }
+    const [deleted] = await db
+      .delete(nutritionLogs)
+      .where(and(eq(nutritionLogs.id, id), eq(nutritionLogs.userId, req.authUser!.id)))
+      .returning({ id: nutritionLogs.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Nutrition entry not found.' } });
+      return;
+    }
+    res.json({ success: true, data: { deleted: true } });
+  } catch (error) {
+    console.error('Delete nutrition error:', error);
+    res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Unable to delete nutrition entry.' } });
   }
-  await db.delete(nutritionLogs).where(and(eq(nutritionLogs.id, id), eq(nutritionLogs.userId, req.authUser!.id)));
-  res.json({ success: true, data: { deleted: true } });
 });
 
 router.post('/health/workouts', async (req: AuthRequest, res) => {
@@ -973,13 +985,25 @@ router.post('/health/workouts', async (req: AuthRequest, res) => {
 });
 
 router.delete('/health/workouts/:id', async (req: AuthRequest, res) => {
-  const id = req.params.id;
-  if (!isValidUuid(id)) {
-    res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
-    return;
+  try {
+    const id = req.params.id;
+    if (!isValidUuid(id)) {
+      res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
+      return;
+    }
+    const [deleted] = await db
+      .delete(workoutSessions)
+      .where(and(eq(workoutSessions.id, id), eq(workoutSessions.userId, req.authUser!.id)))
+      .returning({ id: workoutSessions.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Workout not found.' } });
+      return;
+    }
+    res.json({ success: true, data: { deleted: true } });
+  } catch (error) {
+    console.error('Delete workout error:', error);
+    res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Unable to delete workout.' } });
   }
-  await db.delete(workoutSessions).where(and(eq(workoutSessions.id, id), eq(workoutSessions.userId, req.authUser!.id)));
-  res.json({ success: true, data: { deleted: true } });
 });
 
 router.post('/health/sleep', async (req: AuthRequest, res) => {
@@ -1067,13 +1091,25 @@ router.post('/health/goals', async (req: AuthRequest, res) => {
 });
 
 router.delete('/health/goals/:id', async (req: AuthRequest, res) => {
-  const id = req.params.id;
-  if (!isValidUuid(id)) {
-    res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
-    return;
+  try {
+    const id = req.params.id;
+    if (!isValidUuid(id)) {
+      res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
+      return;
+    }
+    const [deleted] = await db
+      .delete(healthGoals)
+      .where(and(eq(healthGoals.id, id), eq(healthGoals.userId, req.authUser!.id)))
+      .returning({ id: healthGoals.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Health goal not found.' } });
+      return;
+    }
+    res.json({ success: true, data: { deleted: true } });
+  } catch (error) {
+    console.error('Delete health goal error:', error);
+    res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Unable to delete health goal.' } });
   }
-  await db.delete(healthGoals).where(and(eq(healthGoals.id, id), eq(healthGoals.userId, req.authUser!.id)));
-  res.json({ success: true, data: { deleted: true } });
 });
 
 // ==========================================
@@ -1178,6 +1214,10 @@ router.patch('/study/courses/:id', async (req: AuthRequest, res) => {
       })
       .where(and(eq(courses.id, id), eq(courses.userId, req.authUser!.id)))
       .returning();
+    if (!updated) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Course not found.' } });
+      return;
+    }
     res.json({ success: true, data: { course: updated } });
   } catch (error) {
     console.error('Update course error:', error);
@@ -1186,13 +1226,25 @@ router.patch('/study/courses/:id', async (req: AuthRequest, res) => {
 });
 
 router.delete('/study/courses/:id', async (req: AuthRequest, res) => {
-  const id = req.params.id;
-  if (!isValidUuid(id)) {
-    res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
-    return;
+  try {
+    const id = req.params.id;
+    if (!isValidUuid(id)) {
+      res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
+      return;
+    }
+    const [deleted] = await db
+      .delete(courses)
+      .where(and(eq(courses.id, id), eq(courses.userId, req.authUser!.id)))
+      .returning({ id: courses.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Course not found.' } });
+      return;
+    }
+    res.json({ success: true, data: { deleted: true } });
+  } catch (error) {
+    console.error('Delete course error:', error);
+    res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Unable to delete course.' } });
   }
-  await db.delete(courses).where(and(eq(courses.id, id), eq(courses.userId, req.authUser!.id)));
-  res.json({ success: true, data: { deleted: true } });
 });
 
 router.get('/study/sessions', async (req: AuthRequest, res) => {
@@ -1237,32 +1289,53 @@ router.post('/study/sessions', async (req: AuthRequest, res) => {
 });
 
 router.patch('/study/sessions/:id', async (req: AuthRequest, res) => {
-  const id = req.params.id;
-  if (!isValidUuid(id)) {
-    res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
-    return;
+  try {
+    const id = req.params.id;
+    if (!isValidUuid(id)) {
+      res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
+      return;
+    }
+    const status = z.enum(['scheduled', 'completed', 'missed']).safeParse(req.body?.status);
+    if (!status.success) {
+      res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid status.' } });
+      return;
+    }
+    const [updated] = await db
+      .update(studySessions)
+      .set({ status: status.data })
+      .where(and(eq(studySessions.id, id), eq(studySessions.userId, req.authUser!.id)))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Study session not found.' } });
+      return;
+    }
+    res.json({ success: true, data: { session: updated } });
+  } catch (error) {
+    console.error('Update study session error:', error);
+    res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Unable to update study session.' } });
   }
-  const status = z.enum(['scheduled', 'completed', 'missed']).safeParse(req.body?.status);
-  if (!status.success) {
-    res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid status.' } });
-    return;
-  }
-  const [updated] = await db
-    .update(studySessions)
-    .set({ status: status.data })
-    .where(and(eq(studySessions.id, id), eq(studySessions.userId, req.authUser!.id)))
-    .returning();
-  res.json({ success: true, data: { session: updated } });
 });
 
 router.delete('/study/sessions/:id', async (req: AuthRequest, res) => {
-  const id = req.params.id;
-  if (!isValidUuid(id)) {
-    res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
-    return;
+  try {
+    const id = req.params.id;
+    if (!isValidUuid(id)) {
+      res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
+      return;
+    }
+    const [deleted] = await db
+      .delete(studySessions)
+      .where(and(eq(studySessions.id, id), eq(studySessions.userId, req.authUser!.id)))
+      .returning({ id: studySessions.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Study session not found.' } });
+      return;
+    }
+    res.json({ success: true, data: { deleted: true } });
+  } catch (error) {
+    console.error('Delete study session error:', error);
+    res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Unable to delete study session.' } });
   }
-  await db.delete(studySessions).where(and(eq(studySessions.id, id), eq(studySessions.userId, req.authUser!.id)));
-  res.json({ success: true, data: { deleted: true } });
 });
 
 router.post('/study/pomodoro', async (req: AuthRequest, res) => {
@@ -1339,13 +1412,25 @@ router.post('/study/materials', async (req: AuthRequest, res) => {
 });
 
 router.delete('/study/materials/:id', async (req: AuthRequest, res) => {
-  const id = req.params.id;
-  if (!isValidUuid(id)) {
-    res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
-    return;
+  try {
+    const id = req.params.id;
+    if (!isValidUuid(id)) {
+      res.status(400).json({ success: false, error: { code: 'BAD_ID', message: 'Invalid ID.' } });
+      return;
+    }
+    const [deleted] = await db
+      .delete(studyMaterials)
+      .where(and(eq(studyMaterials.id, id), eq(studyMaterials.userId, req.authUser!.id)))
+      .returning({ id: studyMaterials.id });
+    if (!deleted) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Study material not found.' } });
+      return;
+    }
+    res.json({ success: true, data: { deleted: true } });
+  } catch (error) {
+    console.error('Delete study material error:', error);
+    res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Unable to delete study material.' } });
   }
-  await db.delete(studyMaterials).where(and(eq(studyMaterials.id, id), eq(studyMaterials.userId, req.authUser!.id)));
-  res.json({ success: true, data: { deleted: true } });
 });
 
 export default router;
