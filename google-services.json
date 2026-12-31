@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "273569152250",
+    "project_id": "ecstatic-stronghold-m8chg",
+    "storage_bucket": "ecstatic-stronghold-m8chg.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:273569152250:android:d35528cf6c59778dcc1d43",
+        "android_client_info": {
+          "package_name": "com.lifehub.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "273569152250-glhl3asvlkcubthg9cfqpfbp4p9h38sl.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBe0fVMub3XfKCRXGnAKk5Z6c7vN3SoXgA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "273569152250-glhl3asvlkcubthg9cfqpfbp4p9h38sl.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
