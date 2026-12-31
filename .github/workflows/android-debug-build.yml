@@ -67,7 +67,9 @@ jobs:
         run: npm ci --legacy-peer-deps
 
       - name: Install native Firebase Authentication plugin
-        run: npm install --no-save --legacy-peer-deps --package-lock=false @capacitor-firebase/authentication@^7
+        run: |
+          npm install --legacy-peer-deps @capacitor-firebase/authentication@^7
+          npm ls @capacitor-firebase/authentication
 
       - name: Configure Firebase Android app
         env:
