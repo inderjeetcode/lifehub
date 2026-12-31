@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { and, eq, gt } from 'drizzle-orm';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { verifyFirebaseIdToken, FirebaseAdminInitError } from '../lib/firebase-admin.ts';
 import { db, isDatabaseError, isDatabaseUnconfiguredError } from '../db/index.ts';
 import { users, userSessions } from '../db/schema.ts';
 import { hashToken, SESSION_COOKIE_NAME } from '../lib/security.ts';
@@ -40,9 +40,20 @@ export const requireAuth = async (
     if (bearerToken && bearerToken.split('.').length === 3) {
       let decoded;
       try {
-        decoded = await adminAuth.verifyIdToken(bearerToken);
+        decoded = await verifyFirebaseIdToken(bearerToken);
       } catch (err) {
-        console.error('Firebase ID token verification failed:', err);
+        if (err instanceof FirebaseAdminInitError) {
+          console.error('Firebase Admin init error:', err.message);
+          res.status(503).json({
+            success: false,
+            error: {
+              code: 'AUTH_SERVICE_UNAVAILABLE',
+              message: 'Authentication service is temporarily unavailable.',
+            },
+          });
+          return;
+        }
+        console.error('Firebase ID token verification failed:', (err as { code?: string })?.code ?? (err as Error)?.message);
         res.status(401).json({
           success: false,
           error: { code: 'UNAUTHORIZED', message: 'Invalid or expired sign-in token.' },

@@ -1,9 +1,3 @@
-import serverless from 'serverless-http';
-import { createApiApp } from '../../src/server/app.ts';
-
-type ServerlessFn = typeof serverless;
-type LambdaHandler = (event: NetlifyEvent, context: NetlifyContext) => Promise<NetlifyResponse>;
-
 interface NetlifyEvent {
   path?: string;
   rawUrl?: string;
@@ -25,34 +19,76 @@ interface NetlifyResponse {
   isBase64Encoded?: boolean;
 }
 
-let cachedHandler: LambdaHandler | null = null;
+type LambdaHandler = (event: NetlifyEvent, context: NetlifyContext) => Promise<NetlifyResponse>;
+type ServerlessFactory = (
+  app: unknown,
+  options?: { binary?: string[] },
+) => LambdaHandler;
 
-function resolveServerlessFactory(): ServerlessFn {
-  if (typeof serverless === 'function') {
-    return serverless;
+let cachedHandler: LambdaHandler | null = null;
+let initPromise: Promise<LambdaHandler> | null = null;
+
+function redactSensitiveText(input: string): string {
+  return input
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, '[REDACTED_URL]')
+    .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, 'Bearer [REDACTED]')
+    .slice(0, 240);
+}
+
+function resolveServerlessFactory(mod: unknown): ServerlessFactory {
+  if (typeof mod === 'function') {
+    return mod as ServerlessFactory;
   }
-  const maybeDefault = (serverless as unknown as { default?: ServerlessFn }).default;
-  if (typeof maybeDefault === 'function') {
-    return maybeDefault;
+  const obj = mod as { default?: unknown; serverless?: unknown } | null;
+  if (typeof obj?.default === 'function') {
+    return obj.default as ServerlessFactory;
+  }
+  if (typeof obj?.serverless === 'function') {
+    return obj.serverless as ServerlessFactory;
   }
   throw new Error('serverless-http factory could not be resolved.');
 }
 
-function getOrCreateHandler(): LambdaHandler {
-  if (!cachedHandler) {
-    const app = createApiApp();
-    const factory = resolveServerlessFactory();
-    cachedHandler = factory(app, {
-      binary: [
-        'image/*',
-        'application/pdf',
-        'application/octet-stream',
-        'application/vnd.openxmlformats-officedocument.*',
-        'application/msword',
-      ],
-    }) as unknown as LambdaHandler;
+async function initializeHandler(): Promise<LambdaHandler> {
+  const [serverlessMod, appMod] = await Promise.all([
+    import('serverless-http'),
+    import('../../src/server/app.ts'),
+  ]);
+
+  const factory = resolveServerlessFactory(serverlessMod);
+  if (typeof appMod.createApiApp !== 'function') {
+    throw new Error('createApiApp export could not be resolved from server app.');
   }
-  return cachedHandler;
+
+  const app = appMod.createApiApp();
+  return factory(app, {
+    binary: [
+      'image/*',
+      'application/pdf',
+      'application/octet-stream',
+      'application/vnd.openxmlformats-officedocument.*',
+      'application/msword',
+    ],
+  });
+}
+
+async function getOrCreateHandler(): Promise<LambdaHandler> {
+  if (cachedHandler) {
+    return cachedHandler;
+  }
+  if (!initPromise) {
+    initPromise = initializeHandler()
+      .then((built) => {
+        cachedHandler = built;
+        return built;
+      })
+      .catch((err) => {
+        // Clear failed promise so subsequent invocations can retry cleanly
+        initPromise = null;
+        throw err;
+      });
+  }
+  return initPromise;
 }
 
 function normalizeApiPath(event: NetlifyEvent): string {
@@ -91,14 +127,17 @@ function jsonErrorResponse(statusCode: number, code: string, message: string): N
 }
 
 export const handler = async (
-  event: NetlifyEvent,
+  event: NetlifyEvent = {},
   context: NetlifyContext = {},
 ): Promise<NetlifyResponse> => {
   // Prevent open pg.Pool TCP handles from keeping the Lambda event loop alive until timeout (502)
   context.callbackWaitsForEmptyEventLoop = false;
 
+  let phase: 'INIT' | 'HANDLER' = 'INIT';
   try {
-    const serverlessHandler = getOrCreateHandler();
+    const serverlessHandler = await getOrCreateHandler();
+    phase = 'HANDLER';
+
     const normalizedEvent: NetlifyEvent = {
       ...event,
       httpMethod: event.httpMethod || 'GET',
@@ -112,9 +151,22 @@ export const handler = async (
     }
     return result;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const safeMsg = message.replace(/postgres(?:ql)?:\/\/\S+/gi, '[REDACTED_URL]').slice(0, 200);
-    console.error('Netlify API function error:', safeMsg);
-    return jsonErrorResponse(500, 'FUNCTION_ERROR', 'An unexpected server error occurred.');
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const errCode = (err as { code?: string })?.code;
+    const safeMsg = redactSensitiveText(rawMsg);
+    console.error(`Netlify API function error [${phase}]${errCode ? ` (${errCode})` : ''}:`, safeMsg);
+
+    if (phase === 'INIT') {
+      return jsonErrorResponse(
+        500,
+        'FUNCTION_INIT_ERROR',
+        'Life Hub API failed to initialize. Check Netlify Function logs for details.',
+      );
+    }
+    return jsonErrorResponse(
+      500,
+      'FUNCTION_ERROR',
+      'An unexpected server error occurred.',
+    );
   }
 };
